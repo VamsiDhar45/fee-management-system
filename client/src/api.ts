@@ -14,6 +14,49 @@ export interface Batch {
   created_at: string;
 }
 
+export interface StaffAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: 'accountant' | 'manager' | 'admin';
+  created_at: string | null;
+  last_sign_in_at: string | null;
+  banned_until: string | null;
+  is_locked: boolean;
+}
+
+const getApiBaseUrl = () => {
+  const raw = (import.meta.env.VITE_API_URL || 'http://localhost:5000').trim().replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return `https://${raw}`;
+};
+
+async function serverApiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  fallbackError: string = 'Request failed'
+): Promise<T> {
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (session?.access_token) {
+    headers.set('Authorization', `Bearer ${session.access_token}`);
+  }
+
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.error || fallbackError);
+  }
+  return response.json() as Promise<T>;
+}
+
 export const api = {
   getBatches: async () => {
     const { data, error } = await supabase.from('batches').select('*').order('created_at', { ascending: true });
@@ -1044,14 +1087,7 @@ export const api = {
   },
 
   notifyExpenseManager: async (amount: number, category: string, date: string) => {
-    // Assuming backend runs on the same origin or configure appropriately if different.
-    // Use an absolute URL if needed, or relative since Vite proxy might be used.
-    // Usually local API is at http://localhost:5000 if not proxied. Let's use relative or full URL.
-    // The environment in vite is import.meta.env.VITE_API_URL, let's see if there's any existing fetch.
-    // Wait, the client is connecting to Supabase mostly. Let's hit the server at http://localhost:5000/api/notify-expense
-    // Actually, check if other functions use fetch.
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    const response = await fetch(`${apiUrl}/api/notify-expense`, {
+    const response = await fetch(`${getApiBaseUrl()}/api/notify-expense`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1079,18 +1115,54 @@ export const api = {
     return data;
   },
 
+  getAccountantUsers: async () => {
+    const data = await serverApiRequest<{ users: StaffAccount[] }>(
+      '/api/users',
+      { method: 'GET' },
+      'Failed to load accountant accounts'
+    );
+    return data.users || [];
+  },
+
   createStaffUser: async (userData: {name: string, email: string, password: string, role: string}) => {
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    const response = await fetch(`${apiUrl}/api/users`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(userData)
-    });
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error || `Failed to create ${userData.role}`);
-    }
-    return response.json();
+    return serverApiRequest(
+      '/api/users',
+      {
+        method: 'POST',
+        body: JSON.stringify(userData),
+      },
+      `Failed to create ${userData.role}`
+    );
+  },
+
+  resetStaffPassword: async (userId: string, password: string) => {
+    return serverApiRequest<{ message: string }>(
+      `/api/users/${userId}/password`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ password }),
+      },
+      'Failed to reset password'
+    );
+  },
+
+  setStaffLockStatus: async (userId: string, locked: boolean) => {
+    return serverApiRequest<{ message: string; is_locked: boolean; banned_until: string | null }>(
+      `/api/users/${userId}/lock`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ locked }),
+      },
+      locked ? 'Failed to lock account' : 'Failed to unlock account'
+    );
+  },
+
+  deleteStaffUser: async (userId: string) => {
+    return serverApiRequest<{ message: string }>(
+      `/api/users/${userId}`,
+      { method: 'DELETE' },
+      'Failed to delete account'
+    );
   },
 
   // HOSTEL MANAGEMENT APIs

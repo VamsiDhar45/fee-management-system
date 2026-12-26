@@ -25,7 +25,12 @@ export function Login() {
       if (error) throw error;
       toast.success('Logged in successfully!');
     } catch (error: any) {
-      toast.error(error.message || 'An error occurred during authentication.');
+      const msg = (error?.message || '').toLowerCase();
+      if (msg.includes('banned') || msg.includes('locked')) {
+        toast.error('This account has been locked. Please contact your manager.');
+      } else {
+        toast.error(error.message || 'An error occurred during authentication.');
+      }
     } finally {
       setLoading(false);
     }

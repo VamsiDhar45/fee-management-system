@@ -66,7 +66,7 @@ function Sidebar({ userRole }: { userRole: 'admin' | 'manager' | 'accountant' })
           <NavItem to="/students" icon={Users} label="Students" />
           <NavItem to="/fees" icon={IndianRupee} label="Fee Collection" />
           <NavItem to="/transactions" icon={FileText} label="Transactions" />
-          {userRole !== 'accountant' && <NavItem to="/defaulters" icon={AlertCircle} label="Defaulters" />}
+          <NavItem to="/defaulters" icon={AlertCircle} label="Defaulters" />
           <NavItem to="/expenses" icon={CreditCard} label="Expenses" />
           {userRole !== 'accountant' && <NavItem to="/reports" icon={BarChart3} label="Reports" />}
           {(userRole === 'admin' || userRole === 'manager') && (
@@ -142,7 +142,7 @@ function AuthenticatedApp() {
                 
                 <Route path="/fees" element={<FeeCollection />} />
                 <Route path="/transactions" element={<TransactionsList />} />
-                <Route path="/defaulters" element={activeRole === 'accountant' ? <Navigate to="/students" replace /> : <DefaultersList />} />
+                <Route path="/defaulters" element={<DefaultersList />} />
                 <Route path="/expenses" element={<Expenses userRole={activeRole} />} />
                 <Route path="/reports" element={activeRole === 'accountant' ? <Navigate to="/students" replace /> : <Reports />} />
                 
