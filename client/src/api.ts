@@ -12,6 +12,29 @@ export interface Batch {
   id: string;
   name: string;
   created_at: string;
+  is_active?: boolean;
+  installment_count?: number;
+  installment_due_dates?: string[];
+}
+
+export interface BatchInput {
+  name: string;
+  is_active?: boolean;
+  installment_count?: number;
+  installment_due_dates?: string[];
+}
+
+export interface StudentRemark {
+  id: string;
+  student_id: string;
+  remark: string;
+  remark_date: string;
+  created_by: string | null;
+  created_at: string;
+  profiles?: {
+    name: string;
+    role: string;
+  } | null;
 }
 
 export interface StaffAccount {
@@ -67,14 +90,27 @@ export const api = {
     return Array.from(seen.values()) as Batch[];
   },
 
+  getActiveBatches: async () => {
+    const allBatches = await api.getBatches();
+    return allBatches.filter(b => b.is_active !== false);
+  },
+
   createEntity: async (name: string, description: string, has_gst: boolean = false) => {
     const { data, error } = await supabase.from('entities').insert([{ name, description, has_gst }]).select();
     if (error) throw error;
     return data[0] as Entity;
   },
 
-  createBatch: async (name: string) => {
-    const { data, error } = await supabase.from('batches').insert([{ name }]).select();
+  createBatch: async (input: string | BatchInput) => {
+    const payload = typeof input === 'string'
+      ? { name: input }
+      : {
+          name: input.name,
+          is_active: input.is_active ?? true,
+          installment_count: input.installment_count ?? 1,
+          installment_due_dates: input.installment_due_dates ?? [],
+        };
+    const { data, error } = await supabase.from('batches').insert([payload]).select();
     if (error) throw error;
     return data[0] as Batch;
   },
@@ -85,8 +121,9 @@ export const api = {
     return data[0] as Entity;
   },
 
-  updateBatch: async (id: string, name: string) => {
-    const { data, error } = await supabase.from('batches').update({ name }).eq('id', id).select();
+  updateBatch: async (id: string, input: string | Partial<BatchInput>) => {
+    const payload = typeof input === 'string' ? { name: input } : input;
+    const { data, error } = await supabase.from('batches').update(payload).eq('id', id).select();
     if (error) throw error;
     return data[0] as Batch;
   },
@@ -130,25 +167,66 @@ export const api = {
     };
   },
 
+  checkAdmissionNumberExists: async (admissionNumber: string, excludeStudentId?: string) => {
+    const trimmed = admissionNumber.trim();
+    if (!trimmed) return false;
+    let query = supabase
+      .from('students')
+      .select('id')
+      .ilike('admission_number', trimmed)
+      .limit(1);
+    if (excludeStudentId) {
+      query = query.neq('id', excludeStudentId);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return (data?.length ?? 0) > 0;
+  },
+
   onboardStudent: async (studentData: {
     batch_id: string;
     name: string;
     contact_number: string;
     enrollment_date: string;
     admission_number: string;
-  }, totalFee: number, installments: { amount_due: number; due_date: string }[], feeComponents: { category_name: string; amount: number; entity_id: string }[]) => {
+    is_residential?: boolean;
+    is_ac?: boolean | null;
+  }, totalFee: number, installments: { amount_due: number; due_date: string }[], feeComponents: { category_name: string; amount: number; entity_id: string }[], discount?: { amount: number; reason?: string }) => {
+    const trimmedAdm = studentData.admission_number.trim();
+    if (!trimmedAdm) {
+      throw new Error('Admission number is required.');
+    }
+
+    const exists = await api.checkAdmissionNumberExists(trimmedAdm);
+    if (exists) {
+      throw new Error(`Admission number "${trimmedAdm}" is already in use.`);
+    }
+
     // 1. Create Student
     const { data: student, error: studentError } = await supabase
       .from('students')
-      .insert([studentData])
+      .insert([{ ...studentData, admission_number: trimmedAdm }])
       .select()
       .single();
-    if (studentError) throw studentError;
+    if (studentError) {
+      if (studentError.code === '23505') {
+        throw new Error(`Admission number "${trimmedAdm}" is already in use.`);
+      }
+      throw studentError;
+    }
 
     // 2. Create Fee Structure
+    const feeStructurePayload: Record<string, any> = {
+      student_id: student.id,
+      total_amount: totalFee,
+    };
+    if (discount && (discount.amount > 0 || discount.reason?.trim())) {
+      feeStructurePayload.discount_amount = discount.amount;
+      feeStructurePayload.discount_reason = discount.reason?.trim() || null;
+    }
     const { data: feeStructure, error: feeError } = await supabase
       .from('fee_structures')
-      .insert([{ student_id: student.id, total_amount: totalFee }])
+      .insert([feeStructurePayload])
       .select()
       .single();
     if (feeError) throw feeError;
@@ -183,6 +261,267 @@ export const api = {
     return student;
   },
 
+  updateStudent: async (
+    studentId: string,
+    studentData: {
+      name: string;
+      admission_number: string;
+      contact_number: string;
+      batch_id: string;
+      enrollment_date: string;
+      is_residential: boolean;
+      is_ac: boolean | null;
+    }
+  ) => {
+    const trimmedAdm = studentData.admission_number.trim();
+    if (!trimmedAdm) {
+      throw new Error('Admission number is required.');
+    }
+
+    const exists = await api.checkAdmissionNumberExists(trimmedAdm, studentId);
+    if (exists) {
+      throw new Error(`Admission number "${trimmedAdm}" is already in use.`);
+    }
+
+    const { data, error } = await supabase
+      .from('students')
+      .update({
+        ...studentData,
+        admission_number: trimmedAdm,
+        is_ac: studentData.is_residential ? studentData.is_ac : null,
+      })
+      .eq('id', studentId)
+      .select(`
+        *,
+        batches (name)
+      `)
+      .single();
+
+    if (error) {
+      if (error.code === '23505') {
+        throw new Error(`Admission number "${trimmedAdm}" is already in use.`);
+      }
+      throw error;
+    }
+    return data;
+  },
+
+  updateStudentComplete: async (
+    studentId: string,
+    studentData: {
+      name: string;
+      admission_number: string;
+      contact_number: string;
+      batch_id: string;
+      enrollment_date: string;
+      is_residential: boolean;
+      is_ac: boolean | null;
+    },
+    feeStructureId: string | null,
+    totalFee: number,
+    installments: { dbId?: string; amount_due: number; due_date: string }[],
+    feeComponents: { dbId?: string; category_name: string; amount: number; entity_id: string }[],
+    discount?: { amount: number; reason?: string }
+  ) => {
+    // Fetch existing student fee details to protect components/installments that already have payments
+    const existingStudent = await api.getStudentFeeDetails(studentId);
+    const activeIncomes = existingStudent?.incomes || [];
+    const existingStructure = existingStudent?.fee_structures?.[0];
+    const resolvedStructureId = feeStructureId || existingStructure?.id || null;
+    const existingComponents = existingStructure?.fee_components || [];
+    const existingInstallments = existingStructure?.fee_installments || [];
+
+    // Compute paid amounts per existing component & installment
+    const paidByComponent = new Map<string, number>();
+    const paidByInstallment = new Map<string, number>();
+    for (const inc of activeIncomes) {
+      if (inc.installment_id) {
+        paidByInstallment.set(
+          inc.installment_id,
+          (paidByInstallment.get(inc.installment_id) || 0) + Number(inc.amount || 0)
+        );
+      }
+      for (const alloc of inc.income_allocations || []) {
+        if (alloc.fee_component_id) {
+          paidByComponent.set(
+            alloc.fee_component_id,
+            (paidByComponent.get(alloc.fee_component_id) || 0) + Number(alloc.amount || 0)
+          );
+        }
+      }
+    }
+
+    // Validate components before mutating
+    const incomingCompIds = new Set(feeComponents.map((c) => c.dbId).filter(Boolean));
+    for (const existingComp of existingComponents) {
+      const paid = paidByComponent.get(existingComp.id) || 0;
+      if (!incomingCompIds.has(existingComp.id) && paid > 0) {
+        throw new Error(
+          `Cannot delete fee component "${existingComp.category_name}" because ₹${paid.toLocaleString()} has already been paid toward it.`
+        );
+      }
+    }
+    for (const comp of feeComponents) {
+      if (comp.dbId) {
+        const paid = paidByComponent.get(comp.dbId) || 0;
+        if (comp.amount < paid) {
+          throw new Error(
+            `Fee component "${comp.category_name}" cannot be less than ₹${paid.toLocaleString()} already paid.`
+          );
+        }
+      }
+    }
+
+    // Validate installments before mutating
+    const incomingInstIds = new Set(installments.map((i) => i.dbId).filter(Boolean));
+    for (const existingInst of existingInstallments) {
+      const paid = paidByInstallment.get(existingInst.id) || 0;
+      if (!incomingInstIds.has(existingInst.id) && paid > 0) {
+        throw new Error(
+          `Cannot delete an installment that already has ₹${paid.toLocaleString()} paid.`
+        );
+      }
+    }
+    for (const inst of installments) {
+      if (inst.dbId) {
+        const paid = paidByInstallment.get(inst.dbId) || 0;
+        if (inst.amount_due < paid) {
+          throw new Error(
+            `Installment due on ${inst.due_date} cannot be less than ₹${paid.toLocaleString()} already paid.`
+          );
+        }
+      }
+    }
+
+    // Compute total active paid across all incomes
+    const totalPaid = activeIncomes.reduce((sum: number, inc: any) => sum + Number(inc.amount || 0), 0);
+    if (totalFee < totalPaid) {
+      throw new Error(
+        `Net fee (₹${totalFee.toLocaleString()}) cannot be less than ₹${totalPaid.toLocaleString()} already paid. Void mistaken transactions first if needed.`
+      );
+    }
+
+    // 1. Update Student (admission_number is immutable once created)
+    const { admission_number: _ignoredAdm, ...updatableStudentData } = studentData;
+    const { data: student, error: studentError } = await supabase
+      .from('students')
+      .update({
+        ...updatableStudentData,
+        is_ac: studentData.is_residential ? studentData.is_ac : null,
+      })
+      .eq('id', studentId)
+      .select()
+      .single();
+
+    if (studentError) throw studentError;
+
+    // 2. Update or Create Fee Structure
+    let activeStructureId = resolvedStructureId;
+    const feeStructureUpdate: Record<string, any> = { total_amount: totalFee };
+    if (
+      discount &&
+      (discount.amount > 0 ||
+        discount.reason?.trim() ||
+        Number(existingStructure?.discount_amount || 0) > 0 ||
+        Boolean(existingStructure?.discount_reason))
+    ) {
+      feeStructureUpdate.discount_amount = discount.amount;
+      feeStructureUpdate.discount_reason = discount.reason?.trim() || null;
+    }
+
+    if (activeStructureId) {
+      const { error: fsErr } = await supabase
+        .from('fee_structures')
+        .update(feeStructureUpdate)
+        .eq('id', activeStructureId);
+      if (fsErr) throw fsErr;
+    } else {
+      const { data: createdFs, error: fsErr } = await supabase
+        .from('fee_structures')
+        .insert([{ student_id: studentId, ...feeStructureUpdate }])
+        .select()
+        .single();
+      if (fsErr) throw fsErr;
+      activeStructureId = createdFs.id;
+    }
+
+    // 3. Sync Fee Components
+    const compIdsToDelete = existingComponents
+      .filter((c: any) => !incomingCompIds.has(c.id))
+      .map((c: any) => c.id);
+    if (compIdsToDelete.length > 0) {
+      const { error: delCompErr } = await supabase
+        .from('fee_components')
+        .delete()
+        .in('id', compIdsToDelete);
+      if (delCompErr) throw delCompErr;
+    }
+
+    for (const comp of feeComponents) {
+      if (comp.dbId) {
+        const { error: updCompErr } = await supabase
+          .from('fee_components')
+          .update({
+            category_name: comp.category_name,
+            amount: comp.amount,
+            entity_id: comp.entity_id,
+          })
+          .eq('id', comp.dbId);
+        if (updCompErr) throw updCompErr;
+      } else {
+        const { error: insCompErr } = await supabase
+          .from('fee_components')
+          .insert([{
+            fee_structure_id: activeStructureId,
+            category_name: comp.category_name,
+            amount: comp.amount,
+            entity_id: comp.entity_id,
+          }]);
+        if (insCompErr) throw insCompErr;
+      }
+    }
+
+    // 4. Sync Fee Installments
+    const instIdsToDelete = existingInstallments
+      .filter((i: any) => !incomingInstIds.has(i.id))
+      .map((i: any) => i.id);
+    if (instIdsToDelete.length > 0) {
+      const { error: delInstErr } = await supabase
+        .from('fee_installments')
+        .delete()
+        .in('id', instIdsToDelete);
+      if (delInstErr) throw delInstErr;
+    }
+
+    for (const inst of installments) {
+      if (inst.dbId) {
+        const paid = paidByInstallment.get(inst.dbId) || 0;
+        const status = paid >= inst.amount_due ? 'PAID' : paid > 0 ? 'PARTIAL' : 'PENDING';
+        const { error: updInstErr } = await supabase
+          .from('fee_installments')
+          .update({
+            amount_due: inst.amount_due,
+            due_date: inst.due_date,
+            status,
+          })
+          .eq('id', inst.dbId);
+        if (updInstErr) throw updInstErr;
+      } else {
+        const { error: insInstErr } = await supabase
+          .from('fee_installments')
+          .insert([{
+            fee_structure_id: activeStructureId,
+            amount_due: inst.amount_due,
+            due_date: inst.due_date,
+            status: 'PENDING',
+          }]);
+        if (insInstErr) throw insInstErr;
+      }
+    }
+
+    return student;
+  },
+
   deleteStudent: async (studentId: string) => {
     // First, delete associated incomes (which cascades to income_allocations)
     // to prevent foreign key constraint violations.
@@ -207,7 +546,7 @@ export const api = {
         *,
         batches (name),
         fee_structures (
-          id, total_amount,
+          id, total_amount, discount_amount, discount_reason,
           fee_installments (*),
           fee_components (*, entities(name, has_gst))
         ),
@@ -226,6 +565,58 @@ export const api = {
     }
     
     return data;
+  },
+
+  getStudentRemarks: async (studentId: string): Promise<StudentRemark[]> => {
+    const { data, error } = await supabase
+      .from('student_remarks')
+      .select(`
+        *,
+        profiles:created_by (name, role)
+      `)
+      .eq('student_id', studentId)
+      .order('remark_date', { ascending: false })
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []) as StudentRemark[];
+  },
+
+  addStudentRemark: async (
+    studentId: string,
+    remark: string,
+    remarkDate: string,
+    createdBy?: string
+  ): Promise<StudentRemark> => {
+    const trimmed = remark.trim();
+    if (!trimmed) {
+      throw new Error('Remark cannot be empty.');
+    }
+    const payload: Record<string, any> = {
+      student_id: studentId,
+      remark: trimmed,
+      remark_date: remarkDate || new Date().toISOString().split('T')[0],
+    };
+    if (createdBy) {
+      payload.created_by = createdBy;
+    }
+    const { data, error } = await supabase
+      .from('student_remarks')
+      .insert([payload])
+      .select(`
+        *,
+        profiles:created_by (name, role)
+      `)
+      .single();
+    if (error) throw error;
+    return data as StudentRemark;
+  },
+
+  deleteStudentRemark: async (remarkId: string) => {
+    const { error } = await supabase
+      .from('student_remarks')
+      .delete()
+      .eq('id', remarkId);
+    if (error) throw error;
   },
 
   generateReceiptNumber: async (_entityId: string, entityName: string, paymentMode: string = 'CASH') => {
@@ -448,6 +839,136 @@ export const api = {
     }).filter(inst => inst.amountOwed > 0);
     
     return defaulters;
+  },
+
+  getPendingFeesReport: async () => {
+    // Paginate through all fee_structures to bypass PostgREST's 1000-row per-request limit
+    const allRows: any[] = [];
+    const limit = 1000;
+    let page = 0;
+
+    while (true) {
+      const start = page * limit;
+      const end = start + limit - 1;
+
+      const { data, error } = await supabase
+        .from('fee_structures')
+        .select(`
+          id,
+          total_amount,
+          discount_amount,
+          discount_reason,
+          students!inner (
+            id,
+            name,
+            admission_number,
+            contact_number,
+            enrollment_date,
+            batches (name),
+            incomes (
+              id,
+              amount,
+              status,
+              installment_id,
+              income_allocations (fee_component_id, amount)
+            )
+          ),
+          fee_components (
+            id,
+            category_name,
+            amount,
+            entity_id,
+            entities (id, name)
+          ),
+          fee_installments (
+            id,
+            amount_due,
+            due_date,
+            status
+          )
+        `)
+        .order('id', { ascending: true })
+        .range(start, end);
+
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+
+      allRows.push(...data);
+      if (data.length < limit) break;
+      page += 1;
+    }
+
+    return allRows.map((fs: any) => {
+      const activeIncomes = (fs.students?.incomes || []).filter((inc: any) => inc.status === 'ACTIVE');
+      const paidByInstallment = new Map<string, number>();
+      const paidByComponent = new Map<string, number>();
+
+      for (const inc of activeIncomes) {
+        if (inc.installment_id) {
+          paidByInstallment.set(
+            inc.installment_id,
+            (paidByInstallment.get(inc.installment_id) || 0) + Number(inc.amount || 0)
+          );
+        }
+        for (const alloc of inc.income_allocations || []) {
+          if (alloc.fee_component_id) {
+            paidByComponent.set(
+              alloc.fee_component_id,
+              (paidByComponent.get(alloc.fee_component_id) || 0) + Number(alloc.amount || 0)
+            );
+          }
+        }
+      }
+
+      const components = (fs.fee_components || []).map((fc: any) => {
+        const paid = paidByComponent.get(fc.id) || 0;
+        const amount = Number(fc.amount || 0);
+        return {
+          id: fc.id,
+          category_name: fc.category_name || 'Uncategorized',
+          entity_id: fc.entity_id || '',
+          entity_name: fc.entities?.name || 'Unassigned',
+          amount,
+          paid,
+          pending: Math.max(0, amount - paid),
+        };
+      });
+
+      const installments = (fs.fee_installments || [])
+        .map((inst: any) => {
+          const paid = paidByInstallment.get(inst.id) || 0;
+          const amountDue = Number(inst.amount_due || 0);
+          return {
+            id: inst.id,
+            due_date: String(inst.due_date || '').split('T')[0],
+            status: inst.status,
+            amount_due: amountDue,
+            paid,
+            pending: Math.max(0, amountDue - paid),
+          };
+        })
+        .filter((inst: any) => inst.pending > 0 && inst.status !== 'PAID')
+        .sort((a: any, b: any) => a.due_date.localeCompare(b.due_date));
+
+      const totalPaid = activeIncomes.reduce((s: number, inc: any) => s + Number(inc.amount || 0), 0);
+
+      return {
+        feeStructureId: fs.id,
+        totalAmount: Number(fs.total_amount || 0),
+        discountAmount: Number(fs.discount_amount || 0),
+        totalPaid,
+        netPending: Math.max(0, Number(fs.total_amount || 0) - totalPaid),
+        student: {
+          id: fs.students?.id,
+          name: fs.students?.name || '',
+          admission_number: fs.students?.admission_number || '',
+          contact_number: fs.students?.contact_number || '',
+          batch_name: fs.students?.batches?.name || '',
+        },
+        components,
+        installments,
+      };
+    });
   },
 
   getTransactions: async (

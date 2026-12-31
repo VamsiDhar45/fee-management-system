@@ -71,6 +71,17 @@ export const OrganizationSetup: React.FC<OrganizationSetupProps> = ({ userRole }
     }
   };
 
+  const handleToggleBatchActive = async (batch: Batch) => {
+    const nextActive = !(batch.is_active ?? true);
+    try {
+      await api.updateBatch(batch.id, { is_active: nextActive });
+      toast.success(`Batch "${batch.name}" marked as ${nextActive ? 'Active' : 'Inactive'}`);
+      fetchData();
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to update batch status.');
+    }
+  };
+
   useEffect(() => {
     fetchData();
   }, []);
@@ -171,26 +182,54 @@ export const OrganizationSetup: React.FC<OrganizationSetupProps> = ({ userRole }
               <Card>
                 <CardContent className="p-0">
                   <ul className="divide-y divide-border">
-                    {batches.map(batch => (
-                      <li key={batch.id} className="p-4 flex items-center justify-between hover:bg-muted/30 transition-colors">
-                        <div className="flex items-center gap-3">
-                          <div className="p-2 bg-secondary rounded-md">
-                            <GraduationCap size={16} className="text-secondary-foreground" />
+                    {batches.map(batch => {
+                      const isActive = batch.is_active ?? true;
+                      const dueDates = Array.isArray(batch.installment_due_dates) ? batch.installment_due_dates : [];
+                      const instCount = batch.installment_count || dueDates.length || 1;
+                      return (
+                        <li key={batch.id} className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-muted/30 transition-colors ${!isActive ? 'opacity-65' : ''}`}>
+                          <div className="flex items-start sm:items-center gap-3">
+                            <div className="p-2 bg-secondary rounded-md shrink-0">
+                              <GraduationCap size={16} className="text-secondary-foreground" />
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium">{batch.name}</span>
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${isActive ? 'bg-green-500/10 text-green-600 dark:text-green-400' : 'bg-muted text-muted-foreground'}`}>
+                                  {isActive ? 'Active' : 'Inactive'}
+                                </span>
+                              </div>
+                              <div className="text-xs text-muted-foreground mt-0.5">
+                                {instCount} {instCount === 1 ? 'Installment' : 'Installments'}
+                                {dueDates.length > 0 && (
+                                  <> • Due: {dueDates.map(d => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })).join(', ')}</>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <span className="font-medium">{batch.name}</span>
-                        </div>
-                        <div className="flex items-center gap-4">
-                          <span className="text-sm text-muted-foreground">
-                            Created {new Date(batch.created_at).toLocaleDateString()}
-                          </span>
-                          {isManager && (
-                            <Button variant="ghost" size="sm" onClick={() => { setSelectedBatch(batch); setIsBatchModalOpen(true); }} className="text-muted-foreground hover:text-primary h-8 px-2">
-                              <Edit size={14} />
-                            </Button>
-                          )}
-                        </div>
-                      </li>
-                    ))}
+                          <div className="flex items-center gap-2 sm:gap-3 self-end sm:self-center">
+                            <span className="text-sm text-muted-foreground hidden md:inline">
+                              Created {new Date(batch.created_at).toLocaleDateString()}
+                            </span>
+                            {isManager && (
+                              <>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleToggleBatchActive(batch)}
+                                  className={`h-8 px-2.5 text-xs ${isActive ? 'text-amber-600 hover:text-amber-700 border-amber-500/30 hover:bg-amber-500/10' : 'text-green-600 hover:text-green-700 border-green-500/30 hover:bg-green-500/10'}`}
+                                >
+                                  {isActive ? 'Deactivate' : 'Activate'}
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={() => { setSelectedBatch(batch); setIsBatchModalOpen(true); }} className="text-muted-foreground hover:text-primary h-8 px-2">
+                                  <Edit size={14} />
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </CardContent>
               </Card>

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { api } from '../api';
-import { Users, Plus, Search, Trash2, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Users, Plus, Search, Trash2, Eye, Edit, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '../contexts/AuthContext';
 import { Card, CardContent } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -29,6 +30,9 @@ export const StudentsList: React.FC = () => {
   const [sortBy, setSortBy] = useState('created_at');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const limit = 10;
+
+  const { role } = useAuth();
+  const isManager = role === 'manager' || role === 'admin';
   
   const queryClient = useQueryClient();
 
@@ -178,6 +182,18 @@ export const StudentsList: React.FC = () => {
                                 <Eye size={16} />
                               </Button>
                             </Link>
+                            {isManager && (
+                              <Link to={`/students/${student.id}/edit`}>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="text-amber-600 hover:text-amber-700 hover:bg-amber-500/10"
+                                  title="Edit Student Details"
+                                >
+                                  <Edit size={16} />
+                                </Button>
+                              </Link>
+                            )}
                             <Button 
                               variant="ghost" 
                               size="icon" 

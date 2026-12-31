@@ -139,6 +139,10 @@ function AuthenticatedApp() {
                 <Route path="/students" element={<StudentsList />} />
                 <Route path="/students/onboard" element={<OnboardStudent />} />
                 <Route path="/students/:id" element={<StudentProfile />} />
+                <Route
+                  path="/students/:id/edit"
+                  element={isManagement ? <OnboardStudent /> : <Navigate to="/students" replace />}
+                />
                 
                 <Route path="/fees" element={<FeeCollection />} />
                 <Route path="/transactions" element={<TransactionsList />} />

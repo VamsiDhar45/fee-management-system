@@ -387,6 +387,14 @@ export const FeeCollection: React.FC = () => {
                       <span className="text-muted-foreground">Total Fee</span>
                       <span className="font-semibold">₹{studentDetails.fee_structures[0].total_amount.toLocaleString()}</span>
                     </div>
+                    {Number(studentDetails.fee_structures[0].discount_amount || 0) > 0 && (
+                      <div className="flex justify-between text-sm text-amber-600 dark:text-amber-400">
+                        <span>
+                          Concession{studentDetails.fee_structures[0].discount_reason ? ` (${studentDetails.fee_structures[0].discount_reason})` : ''}
+                        </span>
+                        <span className="font-semibold">-₹{Number(studentDetails.fee_structures[0].discount_amount).toLocaleString()}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Total Paid</span>
                       <span className="font-semibold text-green-500">

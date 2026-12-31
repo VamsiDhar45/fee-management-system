@@ -1,34 +1,80 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { api } from '../api';
-import { ArrowLeft, User, Calendar, Phone, Building, FileText, AlertCircle, Download } from 'lucide-react';
+import type { StudentRemark } from '../api';
+import { ArrowLeft, User, Calendar, Phone, Building, FileText, AlertCircle, Download, Edit, Home, Hash, MessageSquarePlus, Trash2 } from 'lucide-react';
 import { Receipt } from '../components/Receipt';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
+import { useAuth } from '../contexts/AuthContext';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
 
 export const StudentProfile: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { role, user } = useAuth();
+  const isManager = role === 'manager' || role === 'admin';
   const [student, setStudent] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<any | null>(null);
+  const [remarks, setRemarks] = useState<StudentRemark[]>([]);
+  const [remarkText, setRemarkText] = useState('');
+  const [remarkDate, setRemarkDate] = useState(new Date().toISOString().split('T')[0]);
+  const [savingRemark, setSavingRemark] = useState(false);
+
+  const fetchStudentDetails = useCallback(async () => {
+    if (!id) return;
+    try {
+      setLoading(true);
+      const data = await api.getStudentFeeDetails(id);
+      setStudent(data);
+      try {
+        const fetchedRemarks = await api.getStudentRemarks(id);
+        setRemarks(fetchedRemarks);
+      } catch {
+        // Gracefully handle if student_remarks table hasn't been migrated yet
+      }
+    } catch (err: any) {
+      console.error('Failed to fetch student details:', err);
+      setError(err.message || 'Failed to load student profile.');
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  const handleAddRemark = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!id || !remarkText.trim()) return;
+    setSavingRemark(true);
+    try {
+      const created = await api.addStudentRemark(id, remarkText, remarkDate, user?.id);
+      setRemarks(prev => [created, ...prev]);
+      setRemarkText('');
+      setRemarkDate(new Date().toISOString().split('T')[0]);
+      toast.success('Remark added');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to save remark');
+    } finally {
+      setSavingRemark(false);
+    }
+  };
+
+  const handleDeleteRemark = async (remarkId: string) => {
+    if (!window.confirm('Delete this remark?')) return;
+    try {
+      await api.deleteStudentRemark(remarkId);
+      setRemarks(prev => prev.filter(r => r.id !== remarkId));
+      toast.success('Remark deleted');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete remark');
+    }
+  };
 
   useEffect(() => {
-    const fetchStudentDetails = async () => {
-      if (!id) return;
-      try {
-        setLoading(true);
-        const data = await api.getStudentFeeDetails(id);
-        setStudent(data);
-      } catch (err: any) {
-        console.error('Failed to fetch student details:', err);
-        setError(err.message || 'Failed to load student profile.');
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchStudentDetails();
-  }, [id]);
+  }, [fetchStudentDetails]);
 
   if (loading) {
     return <div className="py-12 text-center text-muted-foreground">Loading student profile...</div>;
@@ -80,9 +126,18 @@ export const StudentProfile: React.FC = () => {
             </h1>
             <p className="text-muted-foreground mt-1 ml-14">Student ID: <span className="font-mono text-xs">{student.id}</span></p>
           </div>
-          <Button onClick={() => window.print()} className="no-print gap-2 shadow-sm">
-            <FileText size={16} /> Print Statement
-          </Button>
+          <div className="flex gap-2 no-print">
+            {isManager && (
+              <Button variant="outline" asChild className="gap-2 shadow-sm">
+                <Link to={`/students/${student.id}/edit`}>
+                  <Edit size={16} /> Edit Details
+                </Link>
+              </Button>
+            )}
+            <Button onClick={() => window.print()} className="gap-2 shadow-sm">
+              <FileText size={16} /> Print Statement
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -94,6 +149,10 @@ export const StudentProfile: React.FC = () => {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-center gap-3 text-muted-foreground">
+              <div className="p-1.5 bg-muted rounded-md"><Hash size={16} className="text-foreground" /></div>
+              <span className="text-foreground font-medium">Adm No: {student.admission_number || 'N/A'}</span>
+            </div>
+            <div className="flex items-center gap-3 text-muted-foreground">
               <div className="p-1.5 bg-muted rounded-md"><Phone size={16} className="text-foreground" /></div>
               <span className="text-foreground font-medium">{student.contact_number || 'N/A'}</span>
             </div>
@@ -104,7 +163,15 @@ export const StudentProfile: React.FC = () => {
             <div className="flex items-center gap-3 text-muted-foreground">
               <div className="p-1.5 bg-muted rounded-md"><Building size={16} className="text-foreground" /></div>
               <span className="text-foreground font-medium">
-                {student.entities?.name} <span className="opacity-50 mx-1">•</span> {student.batches?.name}
+                {student.batches?.name || 'N/A'}
+              </span>
+            </div>
+            <div className="flex items-center gap-3 text-muted-foreground">
+              <div className="p-1.5 bg-muted rounded-md"><Home size={16} className="text-foreground" /></div>
+              <span className="text-foreground font-medium">
+                {student.is_residential
+                  ? `Residential (${student.is_ac === true ? 'AC' : student.is_ac === false ? 'Non-AC' : 'Unspecified'})`
+                  : 'Non-Residential'}
               </span>
             </div>
           </CardContent>
@@ -132,6 +199,14 @@ export const StudentProfile: React.FC = () => {
                         <span className="font-medium">₹{comp.amount?.toLocaleString()}</span>
                       </div>
                     ))}
+                    {Number(feeStructure?.discount_amount || 0) > 0 && (
+                      <div className="flex justify-between text-sm text-amber-600 dark:text-amber-400 pt-1 border-t border-border/60">
+                        <span>
+                          Concession{feeStructure.discount_reason ? ` (${feeStructure.discount_reason})` : ''}
+                        </span>
+                        <span className="font-medium">-₹{Number(feeStructure.discount_amount).toLocaleString()}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -275,6 +350,87 @@ export const StudentProfile: React.FC = () => {
           </CardContent>
         </Card>
       </div>
+
+      {/* Remarks & Notes (Manager & Accountant) */}
+      <Card className="shadow-sm">
+        <CardHeader className="border-b border-border bg-muted/20 pb-4">
+          <CardTitle className="flex items-center gap-2">
+            <MessageSquarePlus size={18} className="text-primary" />
+            Remarks & Notes
+          </CardTitle>
+          <CardDescription>
+            Record dated remarks (e.g., discount discussions with parents, fee commitments) for future reference.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6 pt-6">
+          <form onSubmit={handleAddRemark} className="space-y-3 no-print">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <Label>Add New Remark</Label>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">Date:</span>
+                <Input
+                  type="date"
+                  required
+                  value={remarkDate}
+                  onChange={e => setRemarkDate(e.target.value)}
+                  className="h-8 w-40 text-xs"
+                />
+              </div>
+            </div>
+            <textarea
+              rows={3}
+              required
+              value={remarkText}
+              onChange={e => setRemarkText(e.target.value)}
+              placeholder="e.g. Spoke with parent regarding ₹10,000 fee concession on tuition..."
+              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            />
+            <div className="flex justify-end">
+              <Button type="submit" disabled={savingRemark || !remarkText.trim()} size="sm">
+                {savingRemark ? 'Saving...' : 'Save Remark'}
+              </Button>
+            </div>
+          </form>
+
+          {remarks.length === 0 ? (
+            <div className="text-sm text-muted-foreground text-center py-4 border-t border-border">
+              No remarks recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-3 border-t border-border pt-4">
+              {remarks.map(item => (
+                <div key={item.id} className="p-3.5 rounded-lg border border-border bg-muted/20 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-foreground bg-secondary px-2 py-0.5 rounded">
+                        {new Date(item.remark_date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      </span>
+                      {item.profiles?.name && (
+                        <span className="text-muted-foreground capitalize">
+                          by <span className="font-medium text-foreground">{item.profiles.name}</span> ({item.profiles.role})
+                        </span>
+                      )}
+                    </div>
+                    {isManager && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDeleteRemark(item.id)}
+                        title="Delete Remark"
+                        className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10 no-print"
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-sm whitespace-pre-wrap text-foreground/90">{item.remark}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 };
