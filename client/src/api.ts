@@ -548,10 +548,11 @@ export const api = {
         fee_structures (
           id, total_amount, discount_amount, discount_reason,
           fee_installments (*),
-          fee_components (*, entities(name, has_gst))
+          fee_components (*, entities(name, description, has_gst))
         ),
         incomes (
           *,
+          entities (name, description, has_gst),
           income_allocations (*)
         )
       `)
@@ -716,7 +717,7 @@ export const api = {
     // Fetch the full income rows with entity details to return
     const { data: fullIncomes } = await supabase
       .from('incomes')
-      .select(`*, entities(name, has_gst), fee_installments(name)`)
+      .select(`*, entities(name, description, has_gst), fee_installments(name)`)
       .in('id', incomes.map(i => i.id));
 
     return fullIncomes || incomes;
@@ -993,7 +994,7 @@ export const api = {
           admission_number,
           batches (name)
         ),
-        entities (name, has_gst)
+        entities (name, description, has_gst)
       `, { count: 'exact' });
 
     if (entityId) {
@@ -1057,7 +1058,7 @@ export const api = {
             admission_number,
             batches (name)
           ),
-          entities (name, has_gst)
+          entities (name, description, has_gst)
         `)
         .order('created_at', { ascending: false })
         .eq('status', 'ACTIVE')
